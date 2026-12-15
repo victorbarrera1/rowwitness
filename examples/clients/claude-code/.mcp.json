@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "rowwitness": {
+      "command": "node",
+      "args": ["/path/to/rowwitness/dist/src/bin/rowwitness-mcp.js"],
+      "env": {
+        "ROWWITNESS_ALLOWED_ROOTS": "/path/to/your/project"
+      }
+    }
+  }
+}
