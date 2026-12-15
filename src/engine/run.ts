@@ -2,6 +2,7 @@ import { DatabaseSync } from 'node:sqlite';
 import type { CaseConfig } from './config.js';
 import { buildPlan, datasetFor, runAttempt, type Plan } from './rehearse.js';
 import { reduceRows } from './reduce.js';
+import { runnerInfo, type Trace } from './runner.js';
 import { buildReproSql } from './repro.js';
 import type { Report } from './report.js';
 import type { SyntheticRow } from './generate.js';
@@ -30,6 +31,8 @@ export function rehearseCase(config: CaseConfig, options: RehearseOptions = {}):
     schema: REPORT_SCHEMA,
     tool: { name: 'rowwitness', version: TOOL_VERSION },
     sqlite: sqliteVersion(),
+    execution: runnerInfo(config),
+    coverage: [],
     case: {
       name: config.name,
       ...(config.description !== undefined ? { description: config.description } : {}),
@@ -48,6 +51,8 @@ export function rehearseCase(config: CaseConfig, options: RehearseOptions = {}):
       schema: r.schema,
       tool: r.tool,
       sqlite: r.sqlite,
+      execution: r.execution,
+      coverage: r.coverage,
       case: r.case,
       seed: r.seed,
       status: r.status,
@@ -79,13 +84,15 @@ export function rehearseCase(config: CaseConfig, options: RehearseOptions = {}):
   const dataset = datasetFor(plan, seed);
   base.dataset = { tables: { ...plan.rows }, total: dataset.rows.length };
 
-  const first = runAttempt(plan, dataset.rows);
+  let trace: Trace = { schema: [], migration: [] };
+  const first = runAttempt(plan, dataset.rows, trace);
   const result: Omit<Report, 'durationMs'> = {
     ...base,
     status: first.status,
     category: first.category,
     summary: summarize(first, dataset.rows.length),
     ...(first.error ? { error: first.error } : {}),
+    coverage: first.coverage ?? [],
     counts: first.counts,
     findings: first.findings,
   };
@@ -94,7 +101,7 @@ export function rehearseCase(config: CaseConfig, options: RehearseOptions = {}):
 
   let minimal: SyntheticRow[] = dataset.rows;
   let minimalFindings: Finding[] = first.findings;
-  const canReduce = reduceEnabled && first.category !== 'schema_incompatible';
+  const canReduce = reduceEnabled && !['schema_incompatible', 'object_lost'].includes(first.category);
   if (canReduce) {
     const same = signature(first);
     let lastFindings: Finding[] = first.findings;
@@ -110,7 +117,12 @@ export function rehearseCase(config: CaseConfig, options: RehearseOptions = {}):
     );
     minimal = reduced.rows;
     // Re-run the final set once so the reported findings match it exactly.
-    const confirm = runAttempt(plan, minimal);
+    trace = { schema: [], migration: [] };
+    const confirm = runAttempt(plan, minimal, trace);
+    if (signature(confirm) !== same) {
+      result.problems = ['Could not reproduce the same failure twice. Check for nondeterministic SQL.'];
+      return finish(result);
+    }
     minimalFindings = confirm.findings.length ? confirm.findings : lastFindings;
     result.reduction = {
       enabled: true,
@@ -124,7 +136,7 @@ export function rehearseCase(config: CaseConfig, options: RehearseOptions = {}):
       findings: minimalFindings,
     };
   }
-  result.repro = { sql: buildReproSql(config, seed, minimal, minimalFindings) };
+  result.repro = { sql: buildReproSql(config, seed, minimal, minimalFindings, trace) };
   return finish(result);
 }
 
@@ -150,6 +162,12 @@ function normalizeError(message: string): string {
 export function summarize(r: AttemptResult, rows: number): string {
   const n = (k: Finding['kind']): number => r.findings.filter((f) => f.kind === k).length;
   switch (r.category) {
+    case 'object_lost':
+      return `migration dropped ${n('object_lost')} protected index(es) or trigger(s)`;
+    case 'coverage_gap':
+      return 'No loss observed, but a protected table was empty or some parents had no children. Increase rows or narrow preserve.';
+    case 'ambiguous_key':
+      return r.error?.message ?? 'row keys were ambiguous';
     case 'preserved':
       return `migration preserved every declared row, link and field (${rows} synthetic rows)`;
     case 'data_loss':

@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+import type { RowKey } from './types.js';
 import type { DatabaseSync } from 'node:sqlite';
 import { Prng } from './prng.js';
 import type { SchemaInfo, TableInfo } from './schema.js';
@@ -5,7 +7,7 @@ import { quoteIdent, sqlLiteral, type SqlValue } from './sql.js';
 
 export interface RowRef {
   table: string;
-  key: number;
+  key: RowKey;
 }
 
 export interface SyntheticRow extends RowRef {
@@ -29,39 +31,70 @@ export interface GenerateOptions {
   values?: ValuePools;
 }
 
+/** Stable UUIDv4-shaped test IDs, never production identifiers. */
+function syntheticKey(table: TableInfo, i: number, seed: number): RowKey {
+  const type = table.columns.find((c) => c.name === table.primaryKey)?.type;
+  if (type === 'INTEGER' || type === 'INT') return i;
+  const bytes = createHash('sha256')
+    .update(JSON.stringify([table.name, seed, i]))
+    .digest();
+  bytes[6] = (bytes[6]! & 15) | 64;
+  bytes[8] = (bytes[8]! & 63) | 128;
+  const h = bytes.subarray(0, 16).toString('hex');
+  return [h.slice(0, 8), h.slice(8, 12), h.slice(12, 16), h.slice(16, 20), h.slice(20)].join('-');
+}
+
 /** Build a deterministic synthetic dataset for the planned tables. */
 export function generateDataset(schema: SchemaInfo, order: string[], options: GenerateOptions): Dataset {
   const rng = new Prng(options.seed);
-  const keysByTable = new Map<string, number[]>();
+  const keysByTable = new Map<string, RowKey[]>();
   const rows: SyntheticRow[] = [];
   for (const tableName of order) {
     const table = schema.tables.get(tableName) as TableInfo;
     const count = options.rows[tableName] ?? 0;
-    const keys: number[] = [];
+    const keys: RowKey[] = [];
+    // A permutation per parent, rotated for sibling FKs (e.g. writer and editor).
+    const links = new Map<string, RowKey[]>();
+    const rotations = new Map<string, number>();
+    const permutations = new Map<string, RowKey[]>();
+    for (const fk of table.foreignKeys) {
+      if (fk.parentTable === tableName) continue;
+      let pool = permutations.get(fk.parentTable);
+      if (!pool) {
+        pool = [...(keysByTable.get(fk.parentTable) ?? [])];
+        for (let j = pool.length - 1; j > 0; j--) {
+          const k = rng.int(0, j);
+          [pool[j], pool[k]] = [pool[k]!, pool[j]!];
+        }
+        permutations.set(fk.parentTable, pool);
+      }
+      const offset = (rotations.get(fk.parentTable) ?? 0) % (pool.length || 1);
+      rotations.set(fk.parentTable, offset + 1);
+      links.set(fk.column, [...pool.slice(offset), ...pool.slice(0, offset)]);
+    }
     keysByTable.set(tableName, keys);
     for (let i = 1; i <= count; i += 1) {
-      const values: Record<string, SqlValue> = {};
+      const values: Record<string, SqlValue> = Object.create(null);
+      let key = syntheticKey(table, i, options.seed);
       const parents: RowRef[] = [];
       for (const col of table.columns) {
         if (col.generated) continue;
-        if (col.name === table.integerKey) {
-          values[col.name] = i;
-          continue;
-        }
         const fk = table.foreignKeys.find((f) => f.column === col.name);
         if (fk) {
-          const candidates = fk.parentTable === tableName ? keys.slice() : (keysByTable.get(fk.parentTable) ?? []);
-          if (candidates.length === 0) {
-            // Only reachable for self references on the first row.
-            values[col.name] = col.notNull ? i : null;
-            if (col.notNull) parents.push({ table: fk.parentTable, key: i });
-            continue;
-          }
-          const parentKey = rng.pick(candidates);
+          const pool = links.get(col.name);
+          const parentKey =
+            fk.parentTable === tableName
+              ? (keys.at(-1) ?? (col.notNull ? key : null))
+              : (pool?.[(i - 1) % pool.length] ?? null);
+          if (col.name === table.primaryKey && parentKey !== null) key = parentKey;
           values[col.name] = parentKey;
-          if (!(fk.parentTable === tableName && parentKey === i)) {
+          if (parentKey !== null && !(fk.parentTable === tableName && parentKey === key)) {
             parents.push({ table: fk.parentTable, key: parentKey });
           }
+          continue;
+        }
+        if (col.name === table.primaryKey) {
+          values[col.name] = key;
           continue;
         }
         const pool = options.values?.[`${tableName}.${col.name}`];
@@ -71,8 +104,8 @@ export function generateDataset(schema: SchemaInfo, order: string[], options: Ge
         }
         values[col.name] = syntheticValue(col.type, tableName, col.name, i, rng);
       }
-      keys.push(i);
-      rows.push({ table: tableName, key: i, values, parents });
+      keys.push(key);
+      rows.push({ table: tableName, key, values, parents });
     }
   }
   return { order, rows };
@@ -127,5 +160,5 @@ export function removeWithDependents(rows: readonly SyntheticRow[], remove: Read
 }
 
 export function refId(ref: RowRef): string {
-  return `${ref.table}#${ref.key}`;
+  return typeof ref.key === 'number' ? `${ref.table}#${ref.key}` : JSON.stringify([ref.table, ref.key]);
 }

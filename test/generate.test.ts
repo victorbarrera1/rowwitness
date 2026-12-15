@@ -53,7 +53,7 @@ test('self references point at earlier rows', () => {
   seedRows(db, ds.rows);
   db.close();
   assert.equal(ds.rows[0]?.values['parent_id'], null);
-  for (const r of ds.rows.slice(1)) assert.ok((r.values['parent_id'] as number) < r.key);
+  for (const r of ds.rows.slice(1)) assert.ok((r.values['parent_id'] as number) < Number(r.key));
 });
 
 test('removing a parent removes its dependents', () => {

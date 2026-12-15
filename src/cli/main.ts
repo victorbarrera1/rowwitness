@@ -1,12 +1,13 @@
 import { writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { parseArgs, type ParseArgsOptionsConfig } from 'node:util';
-import { ConfigError, loadCaseFile, withMigrationFile, type CaseConfig } from '../engine/config.js';
+import { ConfigError, loadDrizzleFolder, loadCaseFile, withMigrationFile, type CaseConfig } from '../engine/config.js';
 import { buildPlan } from '../engine/rehearse.js';
 import { rehearseCase } from '../engine/run.js';
 import type { Report } from '../engine/report.js';
 import { TOOL_VERSION } from '../version.js';
 import { formatHuman, formatMarkdown, toJson } from './format.js';
+import { loadSince } from './base.js';
 import { ciRecipe } from './ci-recipe.js';
 
 /** Documented exit codes. */
@@ -29,6 +30,8 @@ Rehearse SQLite migrations on throwaway databases with seeded synthetic data.
 
 Usage:
   rowwitness rehearse --config <case.json> [options]
+  rowwitness drizzle --dir <folder> [--base REV | --pending N] [options]
+  rowwitness demo             run a built-in regression and its fix
   rowwitness validate --config <case.json> [--format human|json]
   rowwitness ci-recipe [--config <case.json>]
   rowwitness help [command]
@@ -36,8 +39,8 @@ Usage:
 
 Exit codes:
   0  pass (every declared row, link and field preserved) / valid config
-  1  fail (data loss, moved link, changed field, SQL error, schema incompatibility)
-  2  inconclusive (unsupported or broken initial schema, rejected seed rows)
+  1  fail (data loss, moved link, changed field, lost object, SQL error, incompatible schema)
+  2  inconclusive (unsupported or broken schema, rejected seed, incomplete coverage or ambiguous key)
   3  usage or configuration error
   4  internal error
 
@@ -48,15 +51,16 @@ const REHEARSE_HELP = `rowwitness rehearse --config <case.json> [options]
 
 Builds a fresh in-memory SQLite database, applies the initial schema, inserts
 synthetic rows generated from the seed, runs the migration and checks the
-preservation rules. On failure it shrinks the rows to the smallest set that
-still fails and prints reproduction SQL.
+preservation rules. On failure it tries to reduce the example and can write reproduction SQL.
 
 Options:
   -c, --config <file>       case file (JSON, see schema/case.schema.json)  [required]
   -s, --seed <n>            integer seed, overrides the case seed (default 42)
   -m, --migration <file>    run this migration instead of the one in the case
   -f, --format <fmt>        human (default), json or markdown
-      --repro <file>        write the reproduction SQL to this file
+      --project-orm         load drizzle-orm 0.45.x from the trusted current project
+      --runner <name>       sql, transaction or drizzle (case file only)
+      --repro <file>        write reproduction SQL to a new file
       --max-attempts <n>    reduction budget (default 200)
       --no-reduce           report the failure without shrinking it
       --allow-root <dir>    extra folder case files may read from (repeatable)
@@ -81,6 +85,13 @@ Prints a GitHub Actions workflow that rehearses a case on every pull request.
 
 const HELP: Record<string, string> = {
   rehearse: REHEARSE_HELP,
+  drizzle: `rowwitness drizzle --dir <folder> [--base REV | --pending N] [options]
+Reads a Drizzle SQLite meta/_journal.json. Tests the last N entries together
+(default 1), building the baseline from earlier entries. Protects all tables.
+Use --base REV to discover every new entry in an append-only journal.\nOptions: --seed, --format, --repro, --no-reduce, --max-attempts.\nUse --project-orm only in a trusted project to load its installed drizzle-orm 0.45.x.
+Use a file-backed case for custom rows, values, renames and preservation rules.
+`,
+  demo: 'rowwitness demo  Verify that a table rebuild loses child rows and the fix passes.\n',
   validate: VALIDATE_HELP,
   'ci-recipe': CI_HELP,
 };
@@ -109,6 +120,18 @@ export async function main(argv: string[], io: Io): Promise<number> {
       return EXIT.PASS;
     }
     switch (command) {
+      case 'demo': {
+        if (rest.length) throw new UsageError('demo takes no arguments');
+        const dir = path.resolve(import.meta.dirname, '../../../examples');
+        const broken = rehearseCase(loadCaseFile(path.join(dir, 'drizzle.json')));
+        const fixed = rehearseCase(loadCaseFile(path.join(dir, 'drizzle-fixed.json')));
+        io.stdout(formatHuman(broken) + '\nControl (safe migration):\n' + formatHuman(fixed));
+        const ok = broken.category === 'data_loss' && fixed.status === 'pass';
+        if (ok) io.stdout('Demo passed. The regression was caught and the fixed migration preserved all rows.\n');
+        return ok ? EXIT.PASS : EXIT.FAIL;
+      }
+      case 'drizzle':
+        return runRehearse(rest, io, true);
       case 'rehearse':
         return runRehearse(rest, io);
       case 'validate':
@@ -136,7 +159,9 @@ export async function main(argv: string[], io: Io): Promise<number> {
     }
     const message = err instanceof Error ? (err.stack ?? err.message) : String(err);
     if (json) {
-      io.stdout(`${toJson({ schema: 'rowwitness.error/v1', error: { code: 'internal_error', message: String(err) } })}\n`);
+      io.stdout(
+        `${toJson({ schema: 'rowwitness.error/v1', error: { code: 'internal_error', message: String(err) } })}\n`,
+      );
     }
     io.stderr(`rowwitness: internal error: ${message}\n`);
     return EXIT.INTERNAL;
@@ -192,10 +217,13 @@ function loadFrom(values: Record<string, unknown>, io: Io): { config: CaseConfig
   return { config: loadCaseFile(configPath, { allowedRoots: roots }), roots };
 }
 
-function runRehearse(args: string[], io: Io): number {
+function runRehearse(args: string[], io: Io, drizzle = false): number {
   const { values } = parse(args, {
     seed: { type: 'string', short: 's' },
-    migration: { type: 'string', short: 'm' },
+    ...(drizzle
+      ? { dir: { type: 'string' as const }, base: { type: 'string' as const }, pending: { type: 'string' as const } }
+      : { migration: { type: 'string' as const, short: 'm' }, runner: { type: 'string' as const } }),
+    'project-orm': { type: 'boolean' },
     repro: { type: 'string' },
     'max-attempts': { type: 'string' },
     'no-reduce': { type: 'boolean' },
@@ -203,9 +231,32 @@ function runRehearse(args: string[], io: Io): number {
   const format = formatOf(values['format'], ['human', 'json', 'markdown']);
   const seed = intOption(values['seed'], '--seed', -2147483648, 4294967295);
   const maxAttempts = intOption(values['max-attempts'], '--max-attempts', 1, 10000);
-  let { config, roots } = loadFrom(values, io);
-  if (typeof values['migration'] === 'string') {
-    config = withMigrationFile(config, path.resolve(io.cwd, values['migration']), roots);
+  let config: CaseConfig;
+  if (drizzle) {
+    if (!values.dir || values.config || values['allow-root'])
+      throw new UsageError('drizzle requires --dir and no --config/--allow-root');
+    if (values.base && values.pending) throw new UsageError('pass only one of --base or --pending');
+    const folder = path.resolve(io.cwd, String(values.dir));
+    config = values.base
+      ? loadSince(folder, String(values.base))
+      : loadDrizzleFolder(folder, intOption(values.pending, '--pending', 1, 999));
+  } else {
+    const loaded = loadFrom(values, io);
+    config = loaded.config;
+    if (values.runner !== undefined) {
+      if (config.journal) throw new UsageError('cannot override the runner for a journal');
+      if (values.runner !== 'sql' && values.runner !== 'transaction' && values.runner !== 'drizzle') {
+        throw new UsageError('--runner must be sql, transaction or drizzle');
+      }
+      config.runner = values.runner;
+    }
+    if (typeof values.migration === 'string') {
+      config = withMigrationFile(config, path.resolve(io.cwd, values.migration), loaded.roots);
+    }
+  }
+  if (values['project-orm']) {
+    if (config.runner !== 'drizzle') throw new UsageError('--project-orm requires Drizzle');
+    config.projectOrm = path.resolve(io.cwd, 'package.json');
   }
   const report = rehearseCase(config, {
     ...(seed !== undefined ? { seed } : {}),
@@ -216,7 +267,11 @@ function runRehearse(args: string[], io: Io): number {
   let reproPath: string | undefined;
   if (typeof values['repro'] === 'string' && report.repro) {
     reproPath = values['repro'] as string;
-    writeFileSync(path.resolve(io.cwd, reproPath), report.repro.sql);
+    try {
+      writeFileSync(path.resolve(io.cwd, reproPath), report.repro.sql, { flag: 'wx' });
+    } catch {
+      throw new UsageError('cannot write --repro. Choose a new file in an existing writable directory');
+    }
   }
   if (format === 'json') io.stdout(`${toJson(report)}\n`);
   else if (format === 'markdown') io.stdout(formatMarkdown(report));

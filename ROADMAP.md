@@ -1,24 +1,14 @@
 # Roadmap
 
-## 0.1.0 (this release)
+## In 0.2.0
 
-- Rehearse a migration on synthetic, seeded data in fresh in-memory SQLite databases.
-- Check rows, parent links and fields, with table and column rename maps.
-- Classify pass / fail / inconclusive; shrink failures to a minimal SQL repro.
-- CLI with human, JSON (`rowwitness.report/v1`) and Markdown output; CI recipe.
-- Local MCP server over stdio with the `rehearse_migration` tool.
+Single-column integer and text identities, SQLite journal batches with the Drizzle sync migrator, relation coverage, named index and trigger checks, reduced replays, a composite GitHub Action and an MCP tool.
 
-## Next
+## What would help next
 
-- **0.2**: run a folder of migrations in order (`migrations/*.sql`) and report the
-  first one that loses data; `--watch` for local development.
-- **0.2**: verify the four client configurations in Claude Code, Codex, Antigravity
-  and Cursor and record the evidence.
-- **0.3**: seeding for composite primary keys and composite foreign keys; respect
-  simple `CHECK` constraints automatically instead of needing `values` pools.
-- **0.3**: down-migration round trip (up → down → compare).
-- **0.4**: optional property-style runs over many seeds (`--seeds 1..100`) with the
-  first failing seed reported.
-- Later: a Postgres backend behind the same case format, if there is demand.
+- Collect small synthetic reproductions of unsupported schemas, especially composite join keys and self-references.
+- Test explicit business invariants, such as the sum of line items across a table split.
+- Evaluate comparisons of index and trigger definitions after renames.
+- Add driver-specific fixtures before expanding the supported Drizzle versions or execution models.
 
-Ideas and votes go in GitHub Discussions once the repository is public.
+Please include a baseline, candidate migration, expected result, actual report and runner version in a feature request. Remove real data first.

@@ -70,9 +70,17 @@ test('refuses SQL files outside the config folder', () => {
 });
 
 test('refuses symlinks that leave the authorized folder', () => {
-  const t = tempCase({ 'case/case.json': JSON.stringify({ ...minimal, migration: 'link.sql' }), 'secret.sql': 'SELECT 1;' });
+  const t = tempCase({
+    'case/case.json': JSON.stringify({ ...minimal, migration: 'link/secret.sql' }),
+    'outside/secret.sql': 'SELECT 1;',
+  });
   try {
-    symlinkSync(path.join(t.dir, 'secret.sql'), path.join(t.dir, 'case', 'link.sql'));
+    // Directory junctions on Windows exercise realpath without privileged symlinks.
+    symlinkSync(
+      path.join(t.dir, 'outside'),
+      path.join(t.dir, 'case', 'link'),
+      process.platform === 'win32' ? 'junction' : 'dir',
+    );
     assert.throws(() => loadCaseFile(path.join(t.dir, 'case', 'case.json')), /outside the authorized folders/);
   } finally {
     t.cleanup();

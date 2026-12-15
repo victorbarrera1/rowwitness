@@ -1,0 +1,8 @@
+{
+  "$schema": "../schema/case.schema.json",
+  "version": 1,
+  "name": "chat-rebuild",
+  "drizzle": { "folder": "drizzle", "pending": 1 },
+  "rows": { "chats": 3, "notes": 6 },
+  "preserve": "all"
+}

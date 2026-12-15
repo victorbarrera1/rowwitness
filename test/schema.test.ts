@@ -39,7 +39,7 @@ test('accepts self references', () => {
   assert.deepEqual(planTables(s, new Set(['node'])).problems, []);
 });
 
-test('flags composite keys, WITHOUT ROWID, text keys and cycles', () => {
+test('accepts text keys and flags composite keys, WITHOUT ROWID and cycles', () => {
   const s = schemaOf(`
     CREATE TABLE m (u INTEGER, g INTEGER, PRIMARY KEY (u, g));
     CREATE TABLE w (id INTEGER PRIMARY KEY, v TEXT) WITHOUT ROWID;
@@ -50,7 +50,8 @@ test('flags composite keys, WITHOUT ROWID, text keys and cycles', () => {
   const text = problems.map((p) => `${p.table}: ${p.reason}`).join('\n');
   assert.match(text, /m: needs a single INTEGER PRIMARY KEY/);
   assert.match(text, /w: WITHOUT ROWID/);
-  assert.match(text, /t: needs a single INTEGER PRIMARY KEY/);
+  assert.equal(s.tables.get('t')?.primaryKey, 'code');
+  assert.ok(!problems.some((p) => p.table === 't'));
   assert.match(text, /cycle/);
 });
 
