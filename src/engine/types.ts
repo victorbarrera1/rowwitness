@@ -31,6 +31,8 @@ export type Finding =
       table: string;
       afterTable: string;
       key: number;
+      /** Key column name after renames. */
+      afterKey: string;
       before: Record<string, SqlValue>;
     }
   | {
@@ -38,6 +40,8 @@ export type Finding =
       table: string;
       afterTable: string;
       key: number;
+      /** Key column name after renames. */
+      afterKey: string;
       column: string;
       afterColumn: string;
       parentTable: string;
@@ -49,6 +53,8 @@ export type Finding =
       table: string;
       afterTable: string;
       key: number;
+      /** Key column name after renames. */
+      afterKey: string;
       column: string;
       afterColumn: string;
       before: SqlValue;

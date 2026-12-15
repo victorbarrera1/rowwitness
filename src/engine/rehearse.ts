@@ -220,7 +220,7 @@ function compareRule(rule: ResolvedRule, before: Snapshot, after: Snapshot): Fin
   for (const [key, row] of before) {
     const now = after.get(key);
     if (!now) {
-      out.push({ kind: 'row_lost', table: rule.table, afterTable: rule.afterTable, key, before: row });
+      out.push({ kind: 'row_lost', table: rule.table, afterTable: rule.afterTable, key, afterKey: rule.afterKey, before: row });
       continue;
     }
     for (const l of rule.links) {
@@ -232,6 +232,7 @@ function compareRule(rule: ResolvedRule, before: Snapshot, after: Snapshot): Fin
           table: rule.table,
           afterTable: rule.afterTable,
           key,
+          afterKey: rule.afterKey,
           column: l.column,
           afterColumn: l.afterColumn,
           parentTable: l.parentTable,
@@ -249,6 +250,7 @@ function compareRule(rule: ResolvedRule, before: Snapshot, after: Snapshot): Fin
           table: rule.table,
           afterTable: rule.afterTable,
           key,
+          afterKey: rule.afterKey,
           column: f.column,
           afterColumn: f.afterColumn,
           before: b,
