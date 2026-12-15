@@ -1,0 +1,11 @@
+{
+  "$schema": "../schema/case.schema.json",
+  "version": 1,
+  "name": "unsupported",
+  "description": "A composite primary key: RowWitness gives no verdict instead of guessing.",
+  "schema": "unsupported/schema.sql",
+  "migration": "unsupported/migration.sql",
+  "preserve": [
+    { "table": "memberships", "key": "user_id" }
+  ]
+}

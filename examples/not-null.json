@@ -1,0 +1,11 @@
+{
+  "$schema": "../schema/case.schema.json",
+  "version": 1,
+  "name": "not-null",
+  "description": "The migration itself fails with an SQL error.",
+  "schema": "blog/schema.sql",
+  "migration": "blog/not-null.sql",
+  "preserve": [
+    { "table": "posts" }
+  ]
+}

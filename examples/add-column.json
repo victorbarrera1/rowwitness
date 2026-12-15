@@ -1,0 +1,12 @@
+{
+  "$schema": "../schema/case.schema.json",
+  "version": 1,
+  "name": "add-column",
+  "description": "A correct migration that only adds a nullable column.",
+  "schema": "blog/schema.sql",
+  "migration": "blog/add-column.sql",
+  "preserve": [
+    { "table": "authors" },
+    { "table": "posts" }
+  ]
+}

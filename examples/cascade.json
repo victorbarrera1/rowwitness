@@ -1,0 +1,14 @@
+{
+  "$schema": "../schema/case.schema.json",
+  "version": 1,
+  "name": "cascade",
+  "description": "Table rebuild with foreign keys on: DROP TABLE cascades and deletes every post.",
+  "schema": "blog/schema.sql",
+  "migration": "blog/add-email.broken.sql",
+  "seed": 42,
+  "rows": { "authors": 3, "posts": 6 },
+  "preserve": [
+    { "table": "authors" },
+    { "table": "posts" }
+  ]
+}

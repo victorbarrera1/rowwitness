@@ -1,0 +1,14 @@
+{
+  "$schema": "../schema/case.schema.json",
+  "version": 1,
+  "name": "reparent",
+  "description": "Row counts stay equal but posts move to a different author.",
+  "schema": "editorial/schema.sql",
+  "migration": "editorial/add-published.broken.sql",
+  "seed": 42,
+  "rows": { "authors": 4, "posts": 6 },
+  "preserve": [
+    { "table": "authors" },
+    { "table": "posts" }
+  ]
+}
