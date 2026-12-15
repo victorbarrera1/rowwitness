@@ -1,6 +1,6 @@
 {
   "name": "rowwitness",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "Rehearse SQLite migrations on throwaway databases with seeded synthetic data and get the smallest SQL example that shows which row or link was lost.",
   "license": "MIT",
   "author": "victorbarrera1",
