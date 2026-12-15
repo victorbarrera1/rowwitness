@@ -42,10 +42,28 @@ export function rehearseCase(config: CaseConfig, options: RehearseOptions = {}):
     counts: {},
     findings: [],
   };
-  const finish = (r: Omit<Report, 'durationMs'>): Report => ({
-    ...r,
-    durationMs: Math.round(performance.now() - started),
-  });
+  const finish = (r: Omit<Report, 'durationMs'>): Report => {
+    // Fixed key order keeps the JSON easy to read and diff.
+    const ordered: Report = {
+      schema: r.schema,
+      tool: r.tool,
+      sqlite: r.sqlite,
+      case: r.case,
+      seed: r.seed,
+      status: r.status,
+      category: r.category,
+      summary: r.summary,
+      ...(r.error ? { error: r.error } : {}),
+      ...(r.problems ? { problems: r.problems } : {}),
+      dataset: r.dataset,
+      counts: r.counts,
+      findings: r.findings,
+      ...(r.reduction ? { reduction: r.reduction } : {}),
+      ...(r.repro ? { repro: r.repro } : {}),
+      durationMs: Math.round(performance.now() - started),
+    };
+    return ordered;
+  };
 
   const planned = buildPlan(config);
   if (!planned.ok) {
