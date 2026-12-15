@@ -41,8 +41,8 @@ order: `schema`, `tool`, `sqlite`, `case`, `seed`, `status`, `category`, `summar
 `dataset`, `counts`, `findings`, `reduction`, `repro`, `durationMs`.
 
 `reduction` holds `criterion`, `attempts`, `maxAttempts`, `exhausted`, the original
-and reduced row counts, the kept rows and the findings of the reduced run. `repro`
-is the reproduction SQL as text. Paths are shown relative to the working folder.
+and reduced row counts (`initialRows`, `finalRows`), the kept rows and the findings of the reduced run. `repro`
+holds the reproduction SQL in `repro.sql`. Paths are shown relative to the working folder.
 
 Configuration and usage errors with `--format json` print
 `{"schema": "rowwitness.error/v1", "error": {"kind", "message", "issues"}}` and exit 3.
