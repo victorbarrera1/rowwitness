@@ -116,7 +116,17 @@ export function loadCaseFile(configPath: string, options: LoadOptions = {}): Cas
   } catch (err) {
     throw new ConfigError(`config file ${configPath} is not valid JSON: ${(err as Error).message}`);
   }
-  return parseCase(json, { baseDir: path.dirname(abs), allowedRoots: roots, configPath: abs });
+  return parseCase(json, { baseDir: path.dirname(abs), allowedRoots: roots, configPath: displayPath(abs) });
+}
+
+/**
+ * Path shown in reports: relative to the working directory when inside it,
+ * otherwise only the file name, so reports never carry personal folders.
+ */
+export function displayPath(abs: string): string {
+  const rel = path.relative(process.cwd(), abs);
+  if (rel === '' || rel.startsWith('..') || path.isAbsolute(rel)) return path.basename(abs);
+  return rel.split(path.sep).join('/');
 }
 
 export interface ParseOptions {
@@ -238,5 +248,5 @@ export function withMigrationFile(config: CaseConfig, file: string, allowedRoots
   }
   const violations = findForbiddenSql(sql).map((v) => `migration: ${v.message}`);
   if (violations.length) throw new ConfigError('SQL refused for a sandboxed rehearsal', violations);
-  return { ...config, migrationSql: sql, sources: { ...config.sources, migration: file } };
+  return { ...config, migrationSql: sql, sources: { ...config.sources, migration: displayPath(abs) } };
 }
