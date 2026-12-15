@@ -217,3 +217,26 @@ export function assertInside(target: string, roots: string[], what: string): voi
     throw new ConfigError(`${what} ${target} is outside the authorized folders (${roots.join(', ')})`);
   }
 }
+
+/**
+ * Swap the migration of a loaded case for another file, for example to
+ * compare a broken migration with its fix under the same case. The file must
+ * live inside one of the authorized folders and pass the SQL guard.
+ */
+export function withMigrationFile(config: CaseConfig, file: string, allowedRoots: string[]): CaseConfig {
+  const roots = allowedRoots.map(safeRealpath);
+  const abs = path.resolve(file);
+  if (!/\.sql$/i.test(abs)) throw new ConfigError(`migration: file must end in .sql (got ${file})`);
+  assertInside(abs, roots, 'migration file');
+  let sql: string;
+  try {
+    if (statSync(abs).size > MAX_SQL_BYTES) throw new ConfigError(`migration: ${file} is larger than 1 MB`);
+    sql = readFileSync(abs, 'utf8');
+  } catch (err) {
+    if (err instanceof ConfigError) throw err;
+    throw new ConfigError(`migration: cannot read ${file}`);
+  }
+  const violations = findForbiddenSql(sql).map((v) => `migration: ${v.message}`);
+  if (violations.length) throw new ConfigError('SQL refused for a sandboxed rehearsal', violations);
+  return { ...config, migrationSql: sql, sources: { ...config.sources, migration: file } };
+}
