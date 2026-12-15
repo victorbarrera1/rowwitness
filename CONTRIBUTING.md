@@ -39,7 +39,7 @@ Node.js 22.13 or newer is required (`node:sqlite`).
 ## Good first task
 
 Add an example case where a migration changes a preserved field without losing any
-row, for instance `UPDATE posts SET title = lower(title)` hidden in a rebuild. It
+row, for instance `UPDATE posts SET title = upper(title)` hidden in a rebuild. It
 should fail as `field_changed` and shrink to one author and one post. You will touch
 `examples/`, add a test in `test/rehearse.test.ts`, and list it in the README.
 
