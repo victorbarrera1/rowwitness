@@ -116,7 +116,17 @@ export function loadCaseFile(configPath: string, options: LoadOptions = {}): Cas
   } catch (err) {
     throw new ConfigError(`config file ${configPath} is not valid JSON: ${(err as Error).message}`);
   }
-  return parseCase(json, { baseDir: path.dirname(abs), allowedRoots: roots, configPath: abs });
+  return parseCase(json, { baseDir: path.dirname(abs), allowedRoots: roots, configPath: displayPath(abs) });
+}
+
+/**
+ * Path shown in reports: relative to the working directory when inside it,
+ * otherwise only the file name, so reports never carry personal folders.
+ */
+export function displayPath(abs: string): string {
+  const rel = path.relative(process.cwd(), abs);
+  if (rel === '' || rel.startsWith('..') || path.isAbsolute(rel)) return path.basename(abs);
+  return rel.split(path.sep).join('/');
 }
 
 export interface ParseOptions {
@@ -216,4 +226,27 @@ export function assertInside(target: string, roots: string[], what: string): voi
   if (!ok) {
     throw new ConfigError(`${what} ${target} is outside the authorized folders (${roots.join(', ')})`);
   }
+}
+
+/**
+ * Swap the migration of a loaded case for another file, for example to
+ * compare a broken migration with its fix under the same case. The file must
+ * live inside one of the authorized folders and pass the SQL guard.
+ */
+export function withMigrationFile(config: CaseConfig, file: string, allowedRoots: string[]): CaseConfig {
+  const roots = allowedRoots.map(safeRealpath);
+  const abs = path.resolve(file);
+  if (!/\.sql$/i.test(abs)) throw new ConfigError(`migration: file must end in .sql (got ${file})`);
+  assertInside(abs, roots, 'migration file');
+  let sql: string;
+  try {
+    if (statSync(abs).size > MAX_SQL_BYTES) throw new ConfigError(`migration: ${file} is larger than 1 MB`);
+    sql = readFileSync(abs, 'utf8');
+  } catch (err) {
+    if (err instanceof ConfigError) throw err;
+    throw new ConfigError(`migration: cannot read ${file}`);
+  }
+  const violations = findForbiddenSql(sql).map((v) => `migration: ${v.message}`);
+  if (violations.length) throw new ConfigError('SQL refused for a sandboxed rehearsal', violations);
+  return { ...config, migrationSql: sql, sources: { ...config.sources, migration: displayPath(abs) } };
 }
