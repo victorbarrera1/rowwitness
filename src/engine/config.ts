@@ -205,7 +205,7 @@ function readSql(
     throw new ConfigError(`${label}: cannot read ${file}`);
   }
   if (size > MAX_SQL_BYTES) throw new ConfigError(`${label}: ${file} is larger than 1 MB`);
-  return { sql: readFileSync(abs, 'utf8'), source: path.relative(baseDir, abs) || file };
+  return { sql: readFileSync(abs, 'utf8'), source: displayPath(abs) };
 }
 
 function safeRealpath(p: string): string {

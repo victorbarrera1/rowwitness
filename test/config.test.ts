@@ -103,3 +103,9 @@ test('invalid JSON gives a readable error', () => {
     t.cleanup();
   }
 });
+
+test('file sources are shown relative to the working folder with forward slashes', () => {
+  const c = loadCaseFile('examples/cascade.json', { allowedRoots: [process.cwd()] });
+  assert.equal(c.sources.schema, 'examples/blog/schema.sql');
+  assert.equal(c.sources.migration, 'examples/blog/add-email.broken.sql');
+});
