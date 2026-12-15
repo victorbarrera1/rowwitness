@@ -1,0 +1,12 @@
+{
+  "$schema": "../schema/case.schema.json",
+  "version": 1,
+  "name": "rename-undeclared",
+  "description": "The same renames without a rename map: the preserved names disappear.",
+  "schema": "blog/schema.sql",
+  "migration": "blog/rename.sql",
+  "preserve": [
+    { "table": "authors" },
+    { "table": "posts" }
+  ]
+}

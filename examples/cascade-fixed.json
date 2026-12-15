@@ -1,0 +1,14 @@
+{
+  "$schema": "../schema/case.schema.json",
+  "version": 1,
+  "name": "cascade-fixed",
+  "description": "The same rebuild with foreign keys off during the copy.",
+  "schema": "blog/schema.sql",
+  "migration": "blog/add-email.fixed.sql",
+  "seed": 42,
+  "rows": { "authors": 3, "posts": 6 },
+  "preserve": [
+    { "table": "authors" },
+    { "table": "posts" }
+  ]
+}

@@ -1,0 +1,14 @@
+{
+  "$schema": "../schema/case.schema.json",
+  "version": 1,
+  "name": "reparent-fixed",
+  "description": "The same rebuild with matching column lists.",
+  "schema": "editorial/schema.sql",
+  "migration": "editorial/add-published.fixed.sql",
+  "seed": 42,
+  "rows": { "authors": 4, "posts": 6 },
+  "preserve": [
+    { "table": "authors" },
+    { "table": "posts" }
+  ]
+}
