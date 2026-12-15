@@ -1,0 +1,16 @@
+{
+  "$schema": "../schema/case.schema.json",
+  "version": 1,
+  "name": "rename",
+  "description": "Intentional renames declared in the rename map.",
+  "schema": "blog/schema.sql",
+  "migration": "blog/rename.sql",
+  "renames": {
+    "tables": { "authors": "writers" },
+    "columns": { "posts.title": "headline" }
+  },
+  "preserve": [
+    { "table": "authors" },
+    { "table": "posts" }
+  ]
+}

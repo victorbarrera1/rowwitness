@@ -1,0 +1,54 @@
+{
+  "name": "rowwitness",
+  "version": "0.1.0",
+  "description": "Rehearse SQLite migrations on throwaway databases with seeded synthetic data and get the smallest SQL example that shows which row or link was lost.",
+  "license": "MIT",
+  "author": "victorbarrera1",
+  "type": "module",
+  "bin": {
+    "rowwitness": "dist/src/bin/rowwitness.js",
+    "rowwitness-mcp": "dist/src/bin/rowwitness-mcp.js"
+  },
+  "main": "dist/src/index.js",
+  "types": "dist/src/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/src/index.d.ts",
+      "import": "./dist/src/index.js"
+    }
+  },
+  "files": [
+    "dist/src",
+    "examples",
+    "README.md",
+    "README.es.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "npm run build && node --test --test-reporter=spec \"dist/test/**/*.test.js\"",
+    "test:mcp": "npm run build && node dist/scripts/mcp-smoke.js",
+    "demo": "npm run build && node dist/scripts/demo.js",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "keywords": [
+    "sqlite",
+    "migrations",
+    "data-loss",
+    "foreign-keys",
+    "testing",
+    "mcp",
+    "cli"
+  ],
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.8",
+    "typescript": "^5.9.3"
+  }
+}
