@@ -1,0 +1,14 @@
+node_modules/
+dist/
+coverage/
+*.log
+*.sqlite
+*.sqlite3
+*.db
+.rowwitness/
+reports/
+.env
+.env.*
+!.env.example
+.DS_Store
+*.tgz
