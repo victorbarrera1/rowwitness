@@ -8,7 +8,11 @@ import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+import { TOOL_VERSION } from '../src/version.js';
+
+const root = process.argv[2]
+  ? path.resolve(process.argv[2])
+  : path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const serverEntry = path.join(root, 'dist', 'src', 'bin', 'rowwitness-mcp.js');
 
 let failures = 0;
@@ -20,7 +24,7 @@ function check(label: string, ok: boolean, detail = ''): void {
 interface ReportLike {
   status?: string;
   category?: string;
-  reduction?: { finalRows?: number; rows?: Array<{ table: string; key: number }> };
+  reduction?: { finalRows?: number; rows?: Array<{ table: string; key: number | string }> };
 }
 
 const transport = new StdioClientTransport({
@@ -29,7 +33,7 @@ const transport = new StdioClientTransport({
   cwd: root,
   stderr: 'pipe',
 });
-const client = new Client({ name: 'rowwitness-smoke', version: '0.1.0' });
+const client = new Client({ name: 'rowwitness-smoke', version: TOOL_VERSION });
 const stderr: string[] = [];
 transport.stderr?.on('data', (d: Buffer) => stderr.push(d.toString()));
 
@@ -42,6 +46,18 @@ try {
   const names = tools.map((t) => t.name);
   check('tools/list exposes rehearse_migration', names.includes('rehearse_migration'), names.join(', '));
 
+  const journal = await client.callTool({
+    name: 'rehearse_migration',
+    arguments: { config: 'examples/drizzle.json' },
+  });
+  const d = journal.structuredContent as ReportLike | undefined;
+  check(
+    'Drizzle replay reduces to two rows with text keys',
+    d?.category === 'data_loss' &&
+      d.reduction?.finalRows === 2 &&
+      d.reduction.rows?.every((row) => typeof row.key === 'string') === true,
+  );
+
   const broken = await client.callTool({
     name: 'rehearse_migration',
     arguments: { config: 'examples/cascade.json', seed: 42 },
@@ -52,7 +68,10 @@ try {
     b?.status === 'fail' && b?.category === 'data_loss',
     `${b?.status} ${b?.category}`,
   );
-  const kept = (b?.reduction?.rows ?? []).map((r) => r.table).sort().join(',');
+  const kept = (b?.reduction?.rows ?? [])
+    .map((r) => r.table)
+    .sort()
+    .join(',');
   check('cascade reduces to one author and one post', kept === 'authors,posts', kept);
 
   const fixed = await client.callTool({

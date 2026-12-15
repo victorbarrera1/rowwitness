@@ -1,11 +1,14 @@
 import type { RowRef } from './generate.js';
-import type { Category, Finding, StageError, Status } from './types.js';
+import type { runnerInfo } from './runner.js';
+import type { Category, Finding, StageError, Status, RelationCoverage } from './types.js';
 
 /** Versioned JSON report. Field names are stable within rowwitness.report/v1. */
 export interface Report {
   schema: string;
   tool: { name: 'rowwitness'; version: string };
   sqlite: string;
+  execution: ReturnType<typeof runnerInfo>;
+  coverage: RelationCoverage[];
   case: {
     name: string;
     description?: string;

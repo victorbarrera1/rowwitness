@@ -1,14 +1,13 @@
-/** GitHub Actions workflow that rehearses a migration case on pull requests. */
+import { TOOL_VERSION } from '../version.js';
+import { ConfigError } from '../engine/config.js';
+
+/** Consumer workflow. The tagged action installs from its own lockfile. */
 export function ciRecipe(configPath: string): string {
-  const cfg = configPath.replace(/[^\w./-]/g, '');
-  return `# .github/workflows/migration-rehearsal.yml
-# Rehearses the SQLite migration case on every pull request.
-# Exit code 1 (data loss) and 2 (inconclusive) fail the job.
-name: migration-rehearsal
-on:
-  pull_request:
-    paths:
-      - "migrations/**"
+  if (!/^[\w./-]+\.json$/i.test(configPath) || configPath.startsWith('/') || configPath.split('/').includes('..')) {
+    throw new ConfigError('ci-recipe expects a relative JSON path without spaces or parent directories');
+  }
+  return `name: migration-rehearsal
+on: pull_request
 permissions:
   contents: read
 jobs:
@@ -16,22 +15,20 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          node-version: 22
-      # Until rowwitness is on npm, install it from a checkout or a tarball:
-      #   npm install --no-save ./path/to/rowwitness-0.1.0.tgz
-      - run: npm install --no-save rowwitness@0.1.0
-      - name: Rehearse migration
-        run: |
-          npx rowwitness rehearse --config ${cfg} --format markdown --repro rowwitness-repro.sql >> "$GITHUB_STEP_SUMMARY"
-      - name: Keep the reproduction SQL
-        if: failure()
-        uses: actions/upload-artifact@v4
+          persist-credentials: false
+      # Equivalent local command: rowwitness rehearse --config ${configPath}
+      - uses: victorbarrera1/rowwitness@v${TOOL_VERSION}
+        id: witness
         with:
-          name: rowwitness-repro
-          path: rowwitness-repro.sql
-          if-no-files-found: ignore
+          config: '${configPath}'
+      - name: Save report and reproduction SQL
+        if: always() && steps.witness.outputs.report-dir != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: rowwitness-report
+          path: \${{ steps.witness.outputs.report-dir }}
+          retention-days: 5
 `;
 }

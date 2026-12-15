@@ -86,6 +86,24 @@
         }
       ]
     },
+    "drizzle": {
+      "type": "object",
+      "properties": {
+        "folder": {
+          "type": "string",
+          "minLength": 1
+        },
+        "pending": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "folder"
+      ],
+      "additionalProperties": false
+    },
     "seed": {
       "type": "integer",
       "minimum": -9007199254740991,
@@ -127,59 +145,75 @@
       }
     },
     "preserve": {
-      "minItems": 1,
-      "type": "array",
-      "items": {
-        "type": "object",
-        "properties": {
-          "table": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 128
-          },
-          "key": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 128
-          },
-          "fields": {
-            "anyOf": [
-              {
-                "type": "string",
-                "const": "all"
-              },
-              {
-                "type": "array",
-                "items": {
-                  "type": "string",
-                  "minLength": 1,
-                  "maxLength": 128
-                }
-              }
-            ]
-          },
-          "links": {
-            "anyOf": [
-              {
-                "type": "string",
-                "const": "all"
-              },
-              {
-                "type": "array",
-                "items": {
-                  "type": "string",
-                  "minLength": 1,
-                  "maxLength": 128
-                }
-              }
-            ]
-          }
+      "anyOf": [
+        {
+          "type": "string",
+          "const": "all"
         },
-        "required": [
-          "table"
-        ],
-        "additionalProperties": false
-      }
+        {
+          "minItems": 1,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "table": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "key": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "allowDrop": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128
+                }
+              },
+              "fields": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "const": "all"
+                  },
+                  {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 128
+                    }
+                  }
+                ]
+              },
+              "links": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "const": "all"
+                  },
+                  {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 128
+                    }
+                  }
+                ]
+              }
+            },
+            "required": [
+              "table"
+            ],
+            "additionalProperties": false
+          }
+        }
+      ]
     },
     "renames": {
       "type": "object",
@@ -212,6 +246,14 @@
       },
       "additionalProperties": false
     },
+    "runner": {
+      "type": "string",
+      "enum": [
+        "sql",
+        "transaction",
+        "drizzle"
+      ]
+    },
     "foreignKeys": {
       "type": "boolean"
     },
@@ -232,12 +274,47 @@
   },
   "required": [
     "version",
-    "schema",
-    "migration",
     "preserve"
   ],
   "additionalProperties": false,
-  "$id": "https://github.com/victorbarrera1/rowwitness/schema/case.schema.json",
+  "oneOf": [
+    {
+      "required": [
+        "schema",
+        "migration"
+      ],
+      "not": {
+        "required": [
+          "drizzle"
+        ]
+      }
+    },
+    {
+      "required": [
+        "drizzle"
+      ],
+      "not": {
+        "anyOf": [
+          {
+            "required": [
+              "schema"
+            ]
+          },
+          {
+            "required": [
+              "migration"
+            ]
+          },
+          {
+            "required": [
+              "runner"
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "$id": "https://raw.githubusercontent.com/victorbarrera1/rowwitness/main/schema/case.schema.json",
   "title": "RowWitness case",
   "description": "Initial schema, migration under test and the data it must preserve."
 }

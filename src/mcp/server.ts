@@ -41,7 +41,7 @@ const inputShape = {
     .optional()
     .describe('Optional .sql file that replaces the migration of the case, e.g. a fixed version.'),
   seed: z.number().int().optional().describe('Integer seed for the synthetic rows. Default: the case seed or 42.'),
-  reduce: z.boolean().optional().describe('Shrink a failure to the smallest failing set of rows. Default true.'),
+  reduce: z.boolean().optional().describe('Reduce the failing example within the attempt budget. Default true.'),
   maxAttempts: z.number().int().min(1).max(10000).optional().describe('Reduction budget. Default 200.'),
   includeRepro: z.boolean().optional().describe('Include the reproduction SQL in the result. Default true.'),
 };
@@ -55,8 +55,8 @@ export function createServer(options: ServerOptions): McpServer {
       title: 'Rehearse an SQLite migration',
       description:
         'Runs an SQLite migration on a throwaway in-memory database seeded with deterministic synthetic rows, ' +
-        'checks that the declared rows, foreign key links and fields survive, and on failure returns the smallest ' +
-        'set of rows that still fails plus reproduction SQL. Never opens real databases. Provide "config" (path) or "case" (inline).',
+        'checks rows, links, fields, indexes and triggers. On failure it returns a reduced ' +
+        'example when possible plus reproduction SQL. Provide "config" (path) or "case" (inline).',
       inputSchema: inputShape,
       annotations: { readOnlyHint: true, openWorldHint: false, idempotentHint: true },
     },
@@ -81,10 +81,11 @@ export function createServer(options: ServerOptions): McpServer {
           ...(args.maxAttempts !== undefined ? { maxAttempts: args.maxAttempts } : {}),
         });
         if (args.includeRepro === false) delete report.repro;
-        options.log(`rehearse_migration ${report.case.name}: ${report.status} ${report.category} (${report.durationMs} ms)`);
+        options.log(
+          `rehearse_migration ${report.case.name}: ${report.status} ${report.category} (${report.durationMs} ms)`,
+        );
         const json = toJson(report);
-        const text =
-          formatHuman(report) + (report.repro ? `\nReproduction SQL:\n\n${report.repro.sql}` : '');
+        const text = formatHuman(report) + (report.repro ? `\nReproduction SQL:\n\n${report.repro.sql}` : '');
         return {
           content: [{ type: 'text' as const, text }],
           structuredContent: JSON.parse(json) as Record<string, unknown>,

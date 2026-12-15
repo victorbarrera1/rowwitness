@@ -26,6 +26,7 @@ export interface TableInfo {
   columns: ColumnInfo[];
   /** Name of the INTEGER PRIMARY KEY column, when the table has one. */
   integerKey: string | null;
+  primaryKey: string | null;
   foreignKeys: ForeignKeyInfo[];
   withoutRowid: boolean;
   virtual: boolean;
@@ -56,7 +57,10 @@ export function readSchema(db: DatabaseSync): SchemaInfo {
     const pkCols = columns.filter((c) => c.pk > 0);
     const only = pkCols.length === 1 ? pkCols[0] : undefined;
     const integerKey = only && only.type === 'INTEGER' && !withoutRowid ? only.name : null;
+    const primaryKey =
+      only && !withoutRowid && /^(INTEGER|INT|TEXT|UUID|VARCHAR(?:\(\d+\))?)$/.test(only.type) ? only.name : null;
     tables.set(m.name, {
+      primaryKey,
       name: m.name,
       columns,
       integerKey,
@@ -137,7 +141,7 @@ export interface SupportProblem {
 }
 
 /**
- * Check that the tables to seed fit the supported model: one INTEGER
+ * Check that the tables to seed fit the supported model: one supported
  * PRIMARY KEY per table and single column foreign keys pointing at that key,
  * with no cycle between different tables. Returns tables in insert order.
  */
@@ -154,8 +158,8 @@ export function planTables(
     }
     if (t.virtual) problems.push({ table: name, reason: 'virtual tables are not supported' });
     if (t.withoutRowid) problems.push({ table: name, reason: 'WITHOUT ROWID tables are not supported' });
-    if (!t.virtual && !t.withoutRowid && !t.integerKey) {
-      problems.push({ table: name, reason: 'needs a single INTEGER PRIMARY KEY column' });
+    if (!t.virtual && !t.withoutRowid && !t.primaryKey) {
+      problems.push({ table: name, reason: 'needs a single INTEGER PRIMARY KEY or text/UUID primary key' });
     }
     for (const fk of t.foreignKeys) {
       if (fk.column.includes(',')) {
@@ -167,11 +171,14 @@ export function planTables(
         problems.push({ table: name, reason: `foreign key ${fk.column} points at missing table ${fk.parentTable}` });
         continue;
       }
-      if (fk.parentColumn !== null && fk.parentColumn !== parent.integerKey) {
+      if (fk.parentColumn !== null && fk.parentColumn !== parent.primaryKey) {
         problems.push({
           table: name,
-          reason: `foreign key ${fk.column} must reference the INTEGER PRIMARY KEY of ${fk.parentTable}`,
+          reason: `foreign key ${fk.column} must reference the INTEGER PRIMARY KEY or text/UUID primary key of ${fk.parentTable}`,
         });
+      }
+      if (fk.column === t.primaryKey && fk.parentTable === name) {
+        problems.push({ table: name, reason: 'self-referencing primary keys are not supported' });
       }
       const fkCol = t.columns.find((c) => c.name === fk.column);
       if (!seeded.has(fk.parentTable) && fkCol?.notNull) {

@@ -1,0 +1,9 @@
+{
+  "$schema": "../schema/case.schema.json",
+  "version": 1,
+  "schema": "drizzle/0000_chat.sql",
+  "migration": { "sql": "ALTER TABLE chats ADD COLUMN archived INTEGER DEFAULT 0;" },
+  "runner": "drizzle",
+  "rows": { "chats": 3, "notes": 6 },
+  "preserve": "all"
+}

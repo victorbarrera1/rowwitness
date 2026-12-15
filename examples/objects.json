@@ -1,0 +1,7 @@
+{
+  "$schema": "../schema/case.schema.json",
+  "version": 1,
+  "schema": { "sql": "CREATE TABLE articles(id TEXT PRIMARY KEY, title TEXT); CREATE INDEX by_title ON articles(title); CREATE TRIGGER capitalize AFTER INSERT ON articles BEGIN UPDATE articles SET title = upper(new.title) WHERE id = new.id; END;" },
+  "migration": { "sql": "CREATE TABLE next(id TEXT PRIMARY KEY, title TEXT NOT NULL); INSERT INTO next SELECT * FROM articles; DROP TABLE articles; ALTER TABLE next RENAME TO articles;" },
+  "preserve": "all"
+}
