@@ -1,168 +1,87 @@
 # RowWitness
 
-**Ensaya migraciones de SQLite en bases desechables con datos sintéticos generados desde una semilla, y te devuelve el script SQL más pequeño que muestra qué fila o vínculo se perdió.**
+**Detecta migraciones de SQLite que terminan sin error y aun así pierden datos.** RowWitness crea una base en memoria, genera filas de prueba y ejecuta SQL o migraciones de Drizzle. Revisa filas, campos, relaciones, índices y disparadores. Si encuentra un fallo, intenta reducirlo y generar un SQL que lo reproduzca.
 
-RowWitness crea una base SQLite nueva en memoria, aplica tu esquema inicial, la
-llena con filas sintéticas deterministas a partir de una semilla, ejecuta tu
-migración y revisa que sobrevivan las filas, los vínculos con el padre y los campos
-que declaraste. Si algo se rompe, reduce los datos a la menor cantidad de filas que
-sigue fallando y escribe un script de reproducción autónomo. Nunca toca una base real.
+[English](README.md) · [Drizzle](docs/drizzle.md) · [Configuración](docs/case-format.md) · [CLI](docs/cli.md) · [GitHub Actions](docs/github.md)
 
-Se usa como CLI (`rowwitness`) y como servidor MCP local por stdio
-(`rowwitness-mcp`, herramienta `rehearse_migration`) para agentes de código.
+## Prueba el caso de Drizzle
 
-> Estado: 0.1.0, todavía no publicado en npm. Se instala desde una copia del repositorio (ver abajo).
-
-## Por qué
-
-Reconstruir una tabla con `PRAGMA foreign_keys = ON` corre sin ningún error, pero
-`DROP TABLE` hace un borrado implícito y `ON DELETE CASCADE` elimina todas las filas
-hijas. Contar filas, usar un linter o mirar si hubo error no detecta todas las
-variantes de este problema. RowWitness revisa los datos mismos:
-
-| Categoría | Estado | Significado |
-| --- | --- | --- |
-| `preserved` | pass | sobrevivieron todas las filas, vínculos y campos declarados |
-| `data_loss` | fail | desapareció una fila que debía conservarse |
-| `link_changed` | fail | una fila hija apunta ahora a otro padre (los conteos pueden ser iguales) |
-| `field_changed` | fail | un campo conservado cambió de valor |
-| `dangling_link` | fail | `PRAGMA foreign_key_check` informa un vínculo roto |
-| `sql_error` | fail | la migración lanzó un error |
-| `schema_incompatible` | fail | falta una tabla o columna conservada y no se declaró el renombre |
-| `unsupported_schema` | inconclusive | el esquema inicial usa algo que RowWitness aún no sabe poblar |
-| `schema_error` / `seed_rejected` | inconclusive | el esquema inicial o las filas sintéticas fueron rechazados |
-
-## Inicio rápido
-
-Requiere Node.js 22.13 o superior (usa el módulo incluido `node:sqlite`, así que no
-hay módulos nativos que compilar).
+Necesitas Node.js 22.13 o posterior. Desde el código fuente ejecuta lo siguiente.
 
 ```sh
-git clone https://github.com/victorbarrera1/rowwitness.git
-cd rowwitness
 npm ci
-npm run build
-node dist/src/bin/rowwitness.js rehearse --config examples/cascade.json --seed 42
+npm run demo:drizzle
 ```
 
-Salida real de ese comando (código de salida 1):
+Si tienes el paquete local, usa `npm install -D ./rowwitness-0.2.0.tgz` y luego `npx rowwitness demo`. Una vez publicada la versión, podrás usar `npx --yes rowwitness@0.2.0 demo`.
+
+El [ejemplo](examples/drizzle.json) reconstruye una tabla de chats dentro de la transacción de Drizzle. SQLite ignora el cambio de `foreign_keys` dentro de esa transacción. Al borrar la tabla original, se eliminan las seis notas en cascada.
 
 ```text
-RowWitness 0.1.0 | case cascade | seed 42 | SQLite 3.54.1
-migration: examples/blog/add-email.broken.sql
-
 FAIL  data_loss
-  migration ran without error but lost 6 preserved row(s)
+  table  before  after
+  chats       3      3
+  notes       6      0
 
-  table    before  after
-  authors       3      3
-  posts         6      0
-
-  findings (6):
-   - posts #1 was lost (id=1, author_id=3, title='posts-title-1-257')
-   ...
-
-  smallest example: 9 -> 2 rows in 4 attempts
-   kept rows: authors #3, posts #1
-   - posts #1 was lost (id=1, author_id=3, title='posts-title-1-257')
-
-  reproduction SQL: add --repro <file> to save it
+  reduced example: 9 -> 2 rows in 7 attempts
 ```
 
-Con `--repro repro.sql` se guarda la reproducción: el esquema, las dos filas que
-quedaron, la migración y una consulta de verificación. Corre en una base vacía
-(`sqlite3 :memory: < repro.sql`).
+Bastan un chat y una nota para reproducir el problema. La [versión corregida](examples/drizzle-fixed.json) agrega la columna directamente y conserva las seis notas. La demo verifica los dos resultados.
 
-La migración corregida (claves foráneas apagadas durante la reconstrucción y luego
-`PRAGMA foreign_key_check`) pasa con código 0:
+## Úsalo en tu proyecto
+
+Con RowWitness instalado, apunta a una carpeta de migraciones SQLite con `meta/_journal.json`. Hace falta al menos una migración anterior para crear el esquema inicial.
 
 ```sh
-node dist/src/bin/rowwitness.js rehearse -c examples/cascade.json -m examples/blog/add-email.fixed.sql
+npx rowwitness drizzle --dir ./drizzle
+npx rowwitness drizzle --dir ./drizzle --base origin/main --repro repro.sql
 ```
 
-Para tener el comando `rowwitness` en cualquier carpeta, ejecuta `npm install -g .`
-desde la copia (lo instala en tu equipo), o usa `npm pack` e instala el paquete en un proyecto.
+El primer comando prueba la última migración. El segundo prueba todas las nuevas respecto de una referencia de Git disponible localmente. Por defecto se usa el migrador síncrono real de `drizzle-orm@0.45.4` con una sesión sobre `node:sqlite`. En un proyecto de confianza, `--project-orm` permite usar la versión local 0.45.x.
 
-## Escribir un caso
+Para SQL independiente, guarda este archivo en `db/check.json` junto a los dos archivos SQL.
 
-Un caso es un archivo JSON ([esquema](schema/case.schema.json), [referencia](docs/case-format.md)).
-`preserve` revisa por defecto todos los campos que no son clave y todas las claves
-foráneas de la tabla. Los renombres intencionales van en `renames`
-(`"tables": {"authors": "writers"}`, `"columns": {"posts.title": "headline"}`): un
-renombre declarado pasa y uno no declarado falla como `schema_incompatible`.
+```json
+{
+  "version": 1,
+  "schema": "before.sql",
+  "migration": "change.sql",
+  "preserve": "all"
+}
+```
 
-## CLI
+```sh
+npx rowwitness validate -c db/check.json
+npx rowwitness rehearse -c db/check.json --repro repro.sql
+npx rowwitness rehearse -c db/check.json -m db/fixed.sql --format json
+```
+
+El archivo de reproducción incluye el SQL original y datos sintéticos. Revísalo y ejecútalo únicamente en una base vacía. RowWitness evita sobrescribir un archivo existente.
+
+## Cuando el número de filas sigue igual
+
+La [migración de posts](examples/editorial/add-published.broken.sql) intercambia el autor y el editor durante una copia. Sobreviven los seis posts y todas las claves foráneas siguen siendo válidas. RowWitness muestra qué relación cambió.
+
+```sh
+node dist/src/bin/rowwitness.js rehearse -c examples/reparent.json
+```
 
 ```text
-rowwitness rehearse --config <caso.json> [--seed n] [--migration archivo.sql]
-                    [--format human|json|markdown] [--repro archivo.sql]
-                    [--max-attempts n] [--no-reduce] [--allow-root carpeta]
-rowwitness validate --config <caso.json>
-rowwitness ci-recipe [--config <caso.json>]
+FAIL  link_changed
+  posts #1: editor_id moved from authors #3 to #4
+  posts #1: author_id moved from authors #4 to #3
 ```
 
-Códigos de salida: `0` pasa, `1` falla, `2` no concluyente, `3` error de uso o de
-configuración, `4` error interno. La salida JSON sigue el esquema versionado
-`rowwitness.report/v1`. Detalles: [docs/cli.md](docs/cli.md).
+También puedes probar [la corrección](examples/reparent-fixed.json) y [un caso que pierde un índice y un disparador](examples/objects.json).
 
-## Servidor MCP
+## Automatización y límites
 
-`rowwitness-mcp` habla MCP por stdio y escribe sus registros en stderr. Expone una
-herramienta de solo lectura, `rehearse_migration`, que recibe la ruta de un caso o
-un caso en línea, una migración de reemplazo opcional y una semilla, y devuelve el
-informe legible y el informe JSON como contenido estructurado.
+- `npx rowwitness ci-recipe --config db/check.json` genera un flujo de GitHub Actions con resumen y archivos descargables. La referencia a la Action necesita el tag de la versión. Los comentarios en PR son opcionales.
+- Para MCP, inicia `rowwitness-mcp` por stdio en la raíz del proyecto. Llama a `rehearse_migration` con `{"config":"db/check.json"}`. Restringe el acceso con `ROWWITNESS_ALLOWED_ROOTS`.
+- Los códigos de salida son 0 para éxito, 1 para fallo, 2 para resultado inconcluso, 3 para configuración o uso incorrecto y 4 para error interno.
+- El generador admite claves primarias simples de tipo entero o texto, incluidos UUID. Si quedan padres sin probar, el informe muestra la cobertura incompleta. Las claves compuestas, las tablas virtuales, `WITHOUT ROWID` y los ciclos entre tablas quedan fuera del alcance.
+- Los índices y disparadores se comparan por tipo, nombre y tabla. Un cambio en su definición bajo el mismo nombre puede pasar inadvertido.
 
-Solo lee archivos dentro de las carpetas de `ROWWITNESS_ALLOWED_ROOTS` (separadas por
-`:` en macOS/Linux y `;` en Windows; por defecto, su carpeta de trabajo).
+Un resultado favorable se limita a las reglas y datos ensayados. Conserva copias de seguridad y usa también casos propios de tu aplicación. Ejecuta solo SQL de confianza. Consulta las [precauciones](SECURITY.md).
 
-La configuración para Claude Code (`.mcp.json`), OpenAI Codex (`.codex/config.toml`),
-Google Antigravity (`.agents/mcp_config.json`) y Cursor (`.cursor/mcp.json`) está en
-[examples/clients](examples/clients/), con los mismos bloques que el
-[README en inglés](README.md#mcp-server).
-
-### Compatibilidad con clientes
-
-| Cliente | Formato | Estado |
-| --- | --- | --- |
-| Claude Code | `.mcp.json` | pendiente: aún no se ejecutó en el cliente |
-| OpenAI Codex | `.codex/config.toml` | pendiente: aún no se ejecutó en el cliente |
-| Google Antigravity | `.agents/mcp_config.json` | pendiente: aún no se ejecutó en el cliente |
-| Cursor | `.cursor/mcp.json` | pendiente: aún no se ejecutó en el cliente |
-
-Lo verificado: el servidor pasa una prueba de protocolo MCP con el cliente oficial
-del SDK (`npm run test:mcp`). Eso prueba el protocolo, no un cliente en particular.
-
-## Comparación
-
-Frente a RehearseDB (copia la base real), pytest-mrt (Python, enfocado en rollback)
-y Atlas `migrate lint` (análisis estático), RowWitness usa solo datos sintéticos,
-detecta hijos que cambian de padre aunque los conteos no cambien y reduce cada
-fallo a la reproducción mínima. Detalle y fuentes: [docs/alternatives.md](docs/alternatives.md).
-
-## Limitaciones
-
-- Cada tabla poblada necesita una sola columna `INTEGER PRIMARY KEY`; claves
-  compuestas, claves foráneas compuestas, `WITHOUT ROWID` y tablas virtuales se
-  informan como `unsupported_schema` (no concluyente), nunca como aprobado.
-- Los datos sintéticos siguen solo tipos de columna y claves foráneas. Restricciones
-  `CHECK`, `UNIQUE` entre varias columnas y triggers pueden rechazar filas
-  (`seed_rejected`); los grupos `values` del caso sirven para guiarlas.
-- Solo SQLite, hasta 200 filas por tabla y 2.000 en total.
-- El bloqueo de `ATTACH`, `VACUUM INTO` y `load_extension` es léxico, porque
-  `node:sqlite` no tiene autorizador. Ensaya solo migraciones que estarías dispuesto a ejecutar.
-
-## Desarrollo
-
-```sh
-npm ci
-npm run build
-npm test          # pruebas unitarias y de integración (node:test)
-npm run demo      # migración rota -> reproducción de 2 filas -> la corregida pasa
-npm run test:mcp  # prueba del protocolo MCP con el cliente oficial del SDK
-```
-
-Ver [CONTRIBUTING.md](CONTRIBUTING.md), [docs/architecture.md](docs/architecture.md) y el [roadmap](ROADMAP.md).
-
-## Licencia
-
-MIT (propuesta, ver [docs/license-proposal.md](docs/license-proposal.md)).
+[Cómo contribuir](CONTRIBUTING.md) · [Cambios](CHANGELOG.md) · [Licencia MIT](LICENSE)

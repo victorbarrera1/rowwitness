@@ -13,6 +13,7 @@ npm run build
 npm test
 npm run demo
 npm run test:mcp
+npm run test:pack
 ```
 
 Node.js 22.13 or newer is required (`node:sqlite`).
@@ -45,5 +46,4 @@ should fail as `field_changed` and shrink to one author and one post. You will t
 
 ## Reporting a security issue
 
-Please do not open a public issue. Use GitHub's private vulnerability reporting on
-the repository once it is public.
+Follow [the private reporting guidance](SECURITY.md).

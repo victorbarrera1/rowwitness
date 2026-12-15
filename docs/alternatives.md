@@ -1,24 +1,31 @@
-# Alternatives and positioning
+# Comparing SQLite migration checks
 
-Research done in December 2026 by reading each project's own page or documentation.
-Claims below describe what those pages say, not tests run against the tools.
+[sqlite-doctor](https://github.com/kholdrex/sqlite-doctor#drizzle) analyzes migration SQL, including Drizzle workflows. [SQLite Rehearsal](https://github.com/KanadeK/sqlite-rehearsal) works with a copy of an existing database. [Atlas](https://www.atlasgo.io/testing/migrate) supports migration tests with data and assertions. RowWitness generates synthetic rows, tracks declared identities through the migration and returns a reduced SQL example for reproducible data failures.
 
-| Project | What it does | Difference from RowWitness |
+## Eight fixtures
+
+The following results are from RowWitness 0.2.0 and sqlite-doctor 0.3.0 on Windows. These are hand-picked examples from this repository. They do not measure detection rates on other projects.
+
+| Case | RowWitness | sqlite-doctor findings |
 | --- | --- | --- |
-| **RehearseDB** (MCP server listed on MCP Market) | Copies a real SQLite database with the backup API, runs the migration on the copy and compares row hashes; read-only MCP tools. | Needs a real database; RowWitness generates synthetic data from a seed, so it can run in CI and in an agent without production data. No minimization documented. |
-| **pytest-mrt** | pytest plugin for Alembic and Django that checks migrations, focused on rollback and data loss. | Python and ORM-bound; RowWitness takes plain SQL, adds parent-link and rename checks, and minimizes failures. |
-| **Atlas `migrate lint`** | Static analysis of migration files; flags destructive changes such as dropped tables or columns. | Does not run the migration, so it cannot see a cascade triggered by a table rebuild that looks safe. RowWitness runs it and checks the rows. |
-| **D1 / SQLite cascade write-ups** (e.g. a post on Cloudflare D1 by brachkow) | Explain that `DROP TABLE` with foreign keys on deletes children through `ON DELETE CASCADE`. | Documentation of the bug class RowWitness detects; the `cascade` example reproduces it. |
-| **KanadeK/sqlite-rehearsal** (GitHub) | Name suggests a similar idea. | **Not read**: the page could not be fetched during research. To be reviewed before publication. |
+| cascade | data_loss | SQLD001 |
+| cascade-fixed | preserved | none |
+| reparent | link_changed | none |
+| reparent-fixed | preserved | none |
+| objects | object_lost | SQLD003 twice |
+| drizzle | data_loss | SQLD002, SQLD001, SQLD002 |
+| drizzle-fixed | preserved | none |
+| add-column | preserved | none |
 
-## Where RowWitness differs
+The [reparent case](../examples/reparent.json) swaps two valid references. Both columns still target existing authors, and six posts remain. The synthetic rows make the change of ownership observable. The cascade and missing objects cases also produce useful warnings in sqlite-doctor.
 
-1. **Synthetic, seeded data**: deterministic rows from a seed; no copy of real data.
-2. **Declared preservation**: rows, parent links and fields you list, with a rename
-   map so intentional renames pass and undeclared ones fail.
-3. **Link checks with equal counts**: a child that moves to another parent fails as
-   `link_changed` even when every table keeps its row count.
-4. **Automatic minimization**: a failure shrinks to the fewest rows that still fail,
-   delivered as a runnable SQL script.
-5. **Honest outcomes**: unsupported schemas are `inconclusive`, never a pass.
-6. **Zero native modules**: Node's built-in `node:sqlite`; one npm install, CLI and MCP.
+## Reproduce from source
+
+```sh
+npm ci
+npm run build
+cargo install sqlite-doctor --version 0.3.0 --locked
+node scripts/compare.mjs
+```
+
+Alternatively pass the binary path to `node scripts/compare.mjs /path/to/sqlite-doctor`. The [script](../scripts/compare.mjs) runs the RowWitness API with each example case. It sends the schema and candidate SQL with foreign keys enabled to `sqlite-doctor --format json -`, adding explicit BEGIN and COMMIT around each Drizzle candidate to represent the transaction. This comparison uses the standard-input SQL interface. It excludes generated rows, ledger writes and the sqlite-doctor Drizzle adapter. A result of “none” means that invocation returned an empty findings list.
