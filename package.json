@@ -1,7 +1,7 @@
 {
   "name": "rowwitness",
-  "version": "0.1.0",
-  "description": "Rehearse SQLite migrations on throwaway databases with seeded synthetic data and get the smallest SQL example that shows which row or link was lost.",
+  "version": "0.2.0",
+  "description": "Test SQLite and Drizzle migrations with synthetic rows. Catch data loss, wrong parent links and dropped triggers, then replay a reduced SQL example.",
   "license": "MIT",
   "author": "victorbarrera1",
   "type": "module",
@@ -22,17 +22,31 @@
     "examples",
     "README.md",
     "README.es.md",
-    "LICENSE"
+    "LICENSE",
+    "schema",
+    "CHANGELOG.md",
+    "SECURITY.md",
+    "CONTRIBUTING.md",
+    "docs/alternatives.md",
+    "docs/cli.md",
+    "docs/case-format.md",
+    "docs/drizzle.md",
+    "docs/github.md"
   ],
   "engines": {
     "node": ">=22.13.0"
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "test": "npm run build && node --test --test-reporter=spec \"dist/test/**/*.test.js\"",
+    "test": "npm run build && node --test --test-reporter=spec \"dist/test/**/*.test.js\" \"test/*.test.mjs\"",
     "test:mcp": "npm run build && node dist/scripts/mcp-smoke.js",
     "demo": "npm run build && node dist/scripts/demo.js",
-    "typecheck": "tsc -p tsconfig.json --noEmit"
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "schema": "npm run build && node dist/scripts/write-schema.js",
+    "test:pack": "node scripts/check-pack.mjs",
+    "prepack": "npm run build",
+    "prepublishOnly": "npm test && npm run test:mcp && npm run demo && npm run test:pack",
+    "demo:drizzle": "npm run build && node dist/src/bin/rowwitness.js demo"
   },
   "keywords": [
     "sqlite",
@@ -41,14 +55,31 @@
     "foreign-keys",
     "testing",
     "mcp",
-    "cli"
+    "cli",
+    "drizzle-orm",
+    "github-actions",
+    "database-migration"
   ],
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",
+    "drizzle-orm": "0.45.4",
     "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/node": "^22.20.8",
+    "sql.js": "1.17.0",
     "typescript": "^5.9.3"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/victorbarrera1/rowwitness.git"
+  },
+  "homepage": "https://github.com/victorbarrera1/rowwitness#readme",
+  "bugs": {
+    "url": "https://github.com/victorbarrera1/rowwitness/issues"
+  },
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
   }
 }

@@ -5,7 +5,9 @@ import { openScratchDb } from './db.js';
 import { generateDataset, seedRows, type Dataset, type SyntheticRow } from './generate.js';
 import { planTables, readSchema, type SchemaInfo } from './schema.js';
 import { quoteIdent, type SqlValue } from './sql.js';
-import type { AttemptResult, Category, Finding } from './types.js';
+import { applyBaseline, applyMigration, type Trace } from './runner.js';
+import { measureCoverage, watchObjects } from './coverage.js';
+import type { AttemptResult, Category, Finding, RowKey } from './types.js';
 
 /** A preserve rule with every column resolved against the initial schema. */
 export interface ResolvedRule {
@@ -14,7 +16,8 @@ export interface ResolvedRule {
   key: string;
   afterKey: string;
   fields: Array<{ column: string; afterColumn: string }>;
-  links: Array<{ column: string; afterColumn: string; parentTable: string }>;
+  links: Array<{ column: string; afterColumn: string; parentTable: string; parentKey: string }>;
+  allowDrop: string[];
 }
 
 export interface Plan {
@@ -34,8 +37,9 @@ export function buildPlan(config: CaseConfig): PlanResult {
   const db = openScratchDb(config.foreignKeys);
   let schema: SchemaInfo;
   try {
-    db.exec(config.schemaSql);
+    applyBaseline(db, config);
     schema = readSchema(db);
+    if (config.journal) schema.tables.delete('__drizzle_migrations');
   } catch (err) {
     return { ok: false, category: 'schema_error', message: `initial schema failed: ${errMessage(err)}`, problems: [] };
   } finally {
@@ -48,9 +52,9 @@ export function buildPlan(config: CaseConfig): PlanResult {
   for (const t of Object.keys(config.rows)) {
     if (!schema.tables.has(t)) throw new ConfigError(`rows: table "${t}" is not in the initial schema`);
   }
-  const rows: Record<string, number> = {};
+  const rows: Record<string, number> = Object.create(null);
   for (const t of schema.tables.keys()) {
-    const n = config.rows[t] ?? config.defaultRows;
+    const n = Object.hasOwn(config.rows, t) ? config.rows[t]! : config.defaultRows;
     if (n > 0) rows[t] = n;
   }
   const total = Object.values(rows).reduce((a, b) => a + b, 0);
@@ -68,15 +72,18 @@ export function buildPlan(config: CaseConfig): PlanResult {
     };
   }
 
-  const rules = config.preserve.map((r) => resolveRule(r, schema, config));
+  const preserve: PreserveRule[] = config.autoPreserve
+    ? [...schema.tables.keys()].map((table) => ({ table, fields: 'all', links: 'all' }))
+    : config.preserve;
+  const rules = preserve.map((r) => resolveRule(r, schema, config));
   return { ok: true, plan: { config, schema, order, rows, rules } };
 }
 
 function resolveRule(rule: PreserveRule, schema: SchemaInfo, config: CaseConfig): ResolvedRule {
   const table = schema.tables.get(rule.table);
   if (!table) throw new ConfigError(`preserve: table "${rule.table}" is not in the initial schema`);
-  const key = rule.key ?? table.integerKey;
-  if (!key) throw new ConfigError(`preserve: table "${rule.table}" has no INTEGER PRIMARY KEY; set "key"`);
+  const key = rule.key ?? table.primaryKey;
+  if (!key) throw new ConfigError(`preserve: table "${rule.table}" has no supported primary key`);
   const colNames = new Set(table.columns.map((c) => c.name));
   if (!colNames.has(key)) throw new ConfigError(`preserve: "${rule.table}" has no column "${key}"`);
   const fkCols = new Map(table.foreignKeys.filter((f) => !f.column.includes(',')).map((f) => [f.column, f]));
@@ -92,7 +99,7 @@ function resolveRule(rule: PreserveRule, schema: SchemaInfo, config: CaseConfig)
   for (const f of fieldNames) {
     if (!colNames.has(f)) throw new ConfigError(`preserve: "${rule.table}" has no column "${f}"`);
   }
-  const afterTable = config.renames.tables[rule.table] ?? rule.table;
+  const afterTable = Object.hasOwn(config.renames.tables, rule.table) ? config.renames.tables[rule.table]! : rule.table;
   const after = (c: string): string => config.renames.columns[`${rule.table}.${c}`] ?? c;
   return {
     table: rule.table,
@@ -100,7 +107,13 @@ function resolveRule(rule: PreserveRule, schema: SchemaInfo, config: CaseConfig)
     key,
     afterKey: after(key),
     fields: fieldNames.map((c) => ({ column: c, afterColumn: after(c) })),
-    links: linkNames.map((c) => ({ column: c, afterColumn: after(c), parentTable: fkCols.get(c)!.parentTable })),
+    allowDrop: rule.allowDrop ?? [],
+    links: linkNames.map((column) => {
+      const fk = fkCols.get(column)!;
+      const parentKey = fk.parentColumn ?? schema.tables.get(fk.parentTable)?.primaryKey;
+      if (!parentKey) throw new ConfigError('cannot resolve parent primary key for ' + column);
+      return { column, afterColumn: after(column), parentTable: fk.parentTable, parentKey };
+    }),
   };
 }
 
@@ -113,18 +126,18 @@ export function datasetFor(plan: Plan, seed: number): Dataset {
   });
 }
 
-type Snapshot = Map<number, Record<string, SqlValue>>;
+type Snapshot = Map<RowKey, Record<string, SqlValue>>;
 
 /**
  * Run one rehearsal from scratch: fresh database, initial schema, the given
  * rows, the migration, then compare. Never reuses state between attempts.
  */
-export function runAttempt(plan: Plan, rows: readonly SyntheticRow[]): AttemptResult {
+export function runAttempt(plan: Plan, rows: readonly SyntheticRow[], trace?: Trace): AttemptResult {
   const { config } = plan;
   const db = openScratchDb(config.foreignKeys);
   try {
     try {
-      db.exec(config.schemaSql);
+      applyBaseline(db, config, trace?.schema);
     } catch (err) {
       return inconclusive('schema_error', { stage: 'schema', message: errMessage(err) });
     }
@@ -139,22 +152,25 @@ export function runAttempt(plan: Plan, rows: readonly SyntheticRow[]): AttemptRe
       before.set(rule.table, readRows(db, rule.table, rule.key, ruleColumns(rule, false)));
     }
 
+    const lostObjects = watchObjects(db, plan.rules);
+    const coverage = measureCoverage(db, plan.rules);
     try {
-      db.exec(config.migrationSql);
+      applyMigration(db, config, trace?.migration);
     } catch (err) {
-      const counts: AttemptResult['counts'] = {};
+      const counts: AttemptResult['counts'] = Object.create(null);
       for (const [t, snap] of before) counts[t] = { before: snap.size, after: null };
       return {
         status: 'fail',
         category: 'sql_error',
+        coverage,
         findings: [],
         error: { stage: 'migration', message: errMessage(err) },
         counts,
       };
     }
 
-    const findings: Finding[] = [];
-    const counts: AttemptResult['counts'] = {};
+    const findings: Finding[] = lostObjects();
+    const counts: AttemptResult['counts'] = Object.create(null);
     for (const rule of plan.rules) {
       const snapBefore = before.get(rule.table) as Snapshot;
       const structural = checkStructure(db, rule);
@@ -163,14 +179,34 @@ export function runAttempt(plan: Plan, rows: readonly SyntheticRow[]): AttemptRe
         counts[rule.table] = { before: snapBefore.size, after: null };
         continue;
       }
-      const snapAfter = readRows(db, rule.afterTable, rule.afterKey, ruleColumns(rule, true));
+      const snapAfter = readRows(db, rule.afterTable, rule.afterKey, ruleColumns(rule, true), 'migration');
       counts[rule.table] = { before: snapBefore.size, after: snapAfter.size };
       findings.push(...compareRule(rule, snapBefore, snapAfter));
     }
-    findings.push(...danglingLinks(db));
+    try {
+      findings.push(...danglingLinks(db));
+    } catch (err) {
+      return {
+        status: 'fail',
+        category: 'sql_error',
+        counts,
+        findings,
+        coverage,
+        error: { stage: 'migration', message: errMessage(err) },
+      };
+    }
 
     const category = categorize(findings);
-    return { status: category === 'preserved' ? 'pass' : 'fail', category, findings, counts };
+    if (
+      category === 'preserved' &&
+      (coverage.some((c) => !c.complete) || [...before.values()].some((snap) => snap.size === 0))
+    ) {
+      return { status: 'inconclusive', category: 'coverage_gap', findings, counts, coverage };
+    }
+    return { status: category === 'preserved' ? 'pass' : 'fail', category, findings, counts, coverage };
+  } catch (err) {
+    if (err instanceof AmbiguousKey) return inconclusive('ambiguous_key', { stage: err.stage, message: err.message });
+    throw err;
   } finally {
     db.close();
   }
@@ -185,18 +221,43 @@ function ruleColumns(rule: ResolvedRule, after: boolean): string[] {
   return [...rule.links.map(pick), ...rule.fields.map(pick)];
 }
 
-function readRows(db: DatabaseSync, table: string, key: string, columns: string[]): Snapshot {
+class AmbiguousKey extends Error {
+  constructor(
+    readonly stage: 'seed' | 'migration',
+    table: string,
+    key: string,
+  ) {
+    super(table + '.' + key + ' must contain unique, non-null text or safe integer keys');
+  }
+}
+
+function readRows(
+  db: DatabaseSync,
+  table: string,
+  key: string,
+  columns: string[],
+  stage: 'seed' | 'migration' = 'seed',
+): Snapshot {
   const cols = [key, ...columns].map(quoteIdent).join(', ');
-  const rows = db.prepare(`SELECT ${cols} FROM ${quoteIdent(table)}`).all() as Array<Record<string, SqlValue>>;
+  const stmt = db.prepare(`SELECT ${cols} FROM ${quoteIdent(table)}`);
+  stmt.setReadBigInts(true);
+  const rows = stmt.all() as Array<Record<string, SqlValue>>;
   const snap: Snapshot = new Map();
-  for (const r of rows) snap.set(Number(r[key]), r);
+  for (const r of rows) {
+    for (const [name, value] of Object.entries(r)) {
+      if (typeof value === 'bigint' && Number.isSafeInteger(Number(value))) r[name] = Number(value);
+    }
+    const id = r[key];
+    if ((typeof id !== 'string' && !(typeof id === 'number' && Number.isSafeInteger(id))) || snap.has(id)) {
+      throw new AmbiguousKey(stage, table, key);
+    }
+    snap.set(id, r);
+  }
   return snap;
 }
 
 function checkStructure(db: DatabaseSync, rule: ResolvedRule): Finding[] {
-  const exists = db
-    .prepare("SELECT 1 AS ok FROM sqlite_schema WHERE type = 'table' AND name = ?")
-    .get(rule.afterTable);
+  const exists = db.prepare("SELECT 1 AS ok FROM sqlite_schema WHERE type = 'table' AND name = ?").get(rule.afterTable);
   if (!exists) return [{ kind: 'missing_table', table: rule.table, afterTable: rule.afterTable }];
   const cols = new Set(
     (db.prepare(`PRAGMA table_xinfo(${quoteIdent(rule.afterTable)})`).all() as Array<{ name: string }>).map(
@@ -220,7 +281,14 @@ function compareRule(rule: ResolvedRule, before: Snapshot, after: Snapshot): Fin
   for (const [key, row] of before) {
     const now = after.get(key);
     if (!now) {
-      out.push({ kind: 'row_lost', table: rule.table, afterTable: rule.afterTable, key, afterKey: rule.afterKey, before: row });
+      out.push({
+        kind: 'row_lost',
+        table: rule.table,
+        afterTable: rule.afterTable,
+        key,
+        afterKey: rule.afterKey,
+        before: row,
+      });
       continue;
     }
     for (const l of rule.links) {
@@ -277,7 +345,9 @@ export function sameValue(a: SqlValue, b: SqlValue): boolean {
   if (a === null || b === null) return false;
   if (typeof a === 'bigint' || typeof b === 'bigint') {
     return (typeof a === 'bigint' || typeof a === 'number') && (typeof b === 'bigint' || typeof b === 'number')
-      ? BigInt(a as number) === BigInt(b as number)
+      ? (typeof a === 'bigint' || Number.isInteger(a)) &&
+          (typeof b === 'bigint' || Number.isInteger(b)) &&
+          BigInt(a) === BigInt(b)
       : false;
   }
   if (a instanceof Uint8Array && b instanceof Uint8Array) return Buffer.from(a).equals(Buffer.from(b));
@@ -291,6 +361,7 @@ const PRIORITY: Array<[Finding['kind'], Category]> = [
   ['link_changed', 'link_changed'],
   ['dangling_link', 'dangling_link'],
   ['field_changed', 'field_changed'],
+  ['object_lost', 'object_lost'],
 ];
 
 export function categorize(findings: readonly Finding[]): Category {

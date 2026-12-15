@@ -1,4 +1,4 @@
-/** Helpers to write SQL text safely and to screen untrusted migration SQL. */
+/** Helpers for SQL literals and defensive checks on trusted migration SQL. */
 
 export type SqlValue = null | number | bigint | string | Uint8Array;
 
@@ -74,7 +74,7 @@ export interface GuardViolation {
 /**
  * RowWitness only rehearses against throwaway in-memory databases.
  * Statements that could reach another database file are refused before
- * anything runs, so a migration cannot touch real data by accident.
+ * execution. These checks are not a sandbox for malicious SQL.
  */
 export function findForbiddenSql(sql: string): GuardViolation[] {
   const text = stripSqlNoise(sql).toLowerCase();
