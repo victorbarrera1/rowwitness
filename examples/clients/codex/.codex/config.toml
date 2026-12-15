@@ -1,0 +1,11 @@
+# Project-scoped Codex config (Codex reads .codex/config.toml in trusted projects;
+# otherwise put this table in ~/.codex/config.toml).
+[mcp_servers.rowwitness]
+command = "node"
+args = ["/path/to/rowwitness/dist/src/bin/rowwitness-mcp.js"]
+cwd = "/path/to/your/project"
+startup_timeout_sec = 20
+tool_timeout_sec = 120
+
+[mcp_servers.rowwitness.env]
+ROWWITNESS_ALLOWED_ROOTS = "/path/to/your/project"
