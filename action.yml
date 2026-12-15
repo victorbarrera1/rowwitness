@@ -1,0 +1,77 @@
+name: RowWitness
+description: Rehearse SQLite migrations using synthetic rows and report losses on a pull request.
+author: victorbarrera1
+branding:
+  icon: database
+  color: blue
+inputs:
+  config:
+    description: Path to the case file. Use this or drizzle-dir.
+    required: false
+  drizzle-dir:
+    description: SQLite migrations folder containing meta/_journal.json.
+    required: false
+  pending:
+    description: Number of new journal entries. Default 1. Mutually exclusive with base.
+    required: false
+  base:
+    description: Git revision whose journal forms the baseline. Requires checkout history.
+    required: false
+  seed:
+    description: Override the case seed.
+    required: false
+  comment:
+    description: Update a comment on same-repository pull requests. Requires pull-requests write.
+    default: 'false'
+  fail-on:
+    description: non-pass (default), failure, or never. Configuration and tool errors always fail.
+    default: non-pass
+outputs:
+  status:
+    description: pass, fail, inconclusive, or error.
+    value: ${{ steps.check.outputs.status }}
+  category:
+    description: Stable RowWitness verdict category.
+    value: ${{ steps.check.outputs.category }}
+  exit-code:
+    description: Original CLI exit code.
+    value: ${{ steps.check.outputs.exit-code }}
+  report-dir:
+    description: Temporary directory containing report.json, summary.md and repro.sql when available.
+    value: ${{ steps.check.outputs.report-dir }}
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+      with:
+        node-version: '24'
+        package-manager-cache: false
+    - name: Build pinned RowWitness sources
+      shell: bash
+      working-directory: ${{ github.action_path }}
+      run: |
+        npm ci --include=dev --ignore-scripts --no-audit --no-fund
+        npm run build
+    - name: Rehearse migration
+      id: check
+      shell: bash
+      env:
+        RW_CONFIG: ${{ inputs.config }}
+        RW_DIR: ${{ inputs.drizzle-dir }}
+        RW_PENDING: ${{ inputs.pending }}
+        RW_BASE: ${{ inputs.base }}
+        RW_SEED: ${{ inputs.seed }}
+      run: node "$GITHUB_ACTION_PATH/scripts/action.mjs"
+    - name: Update pull request comment
+      if: inputs.comment == 'true' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+      shell: bash
+      env:
+        RW_REPORT: ${{ steps.check.outputs.report-dir }}
+        RW_TOKEN: ${{ github.token }}
+      run: node "$GITHUB_ACTION_PATH/scripts/comment.mjs"
+    - name: Apply failure policy
+      shell: bash
+      env:
+        RW_EXIT: ${{ steps.check.outputs.exit-code }}
+        RW_POLICY: ${{ inputs.fail-on }}
+      run: node "$GITHUB_ACTION_PATH/scripts/policy.mjs"
